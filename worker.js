@@ -5,6 +5,8 @@ const FUNDRAISING_GOAL = 50000;
 
 const FUNDRAISER_API = new URL("/api/page/0/", FUNDRAISER_URL).href;
 
+const FUNDRAISING_SNAPSHOT = "https://raw.githubusercontent.com/distancepending/Distance-Pendimg/main/fundraising.json";
+
 async function dpFundraising(request, env) {
   let fallback = { goal:FUNDRAISING_GOAL, amount_raised:0, fundraiser_url:FUNDRAISER_URL, live:false };
 
@@ -37,9 +39,17 @@ async function dpFundraising(request, env) {
     const raised = data?.fundraiserTotalDonationAmount;
     if (!Number.isFinite(raised) || raised < 0) throw new Error("invalid fundraiser amount");
     return {...fallback, amount_raised:raised, live:true};
-  } catch (e) {
-    return fallback;
-  }
+  } catch (_) {}
+
+  // A scheduled repository job updates the last verified total independently.
+  try {
+    const r = await fetch(FUNDRAISING_SNAPSHOT, {signal:AbortSignal.timeout(3000)});
+    if (r.ok) {
+      const {amount_raised:raised} = await r.json();
+      if (Number.isFinite(raised) && raised >= 0) return {...fallback, amount_raised:raised};
+    }
+  } catch (_) {}
+  return fallback;
 }
 
 const GITHUB_JOURNAL_API = "https://api.github.com/repos/distancepending/Distance-Pendimg/contents/journal?ref=main";

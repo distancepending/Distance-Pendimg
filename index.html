@@ -1262,41 +1262,11 @@ async function loadCMS(){
  }
 }
 let hasLiveFundraisingTotal=false;
-async function getFundraisingTotal() {
- let fund=null;
- try {
-  const response=await fetch('/api/fundraising',{signal:AbortSignal.timeout(10000)});
-  if(response.ok) fund=await response.json();
- }catch(err){
-  console.warn('Site fundraising API unavailable.',err);
- }
- if(fund?.live) return fund;
-
- // The donation provider also permits cross-origin requests from the browser.
- try {
-  const fundraiserUrl='https://pages.lls.org/tnt/team/yourway27/JScott';
-  const response=await fetch(new URL('/api/page/0/',fundraiserUrl),{
-   method:'POST',
-   credentials:'omit',
-   headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({pageUrl:encodeURIComponent(fundraiserUrl),fetchPage:true}),
-   signal:AbortSignal.timeout(8000)
-  });
-  if(response.ok){
-   const {data}=await response.json();
-   const raised=data?.fundraiserTotalDonationAmount;
-   if(Number.isFinite(raised) && raised>=0){
-    return {...fund,goal:fund?.goal??50000,amount_raised:raised,live:true};
-   }
-  }
- }catch(err){
-  console.warn('Donation provider unavailable.',err);
- }
- return fund;
-}
 async function refreshFundraising() {
  try {
-  const fund=await getFundraisingTotal();
+  const response=await fetch('/api/fundraising');
+  if(!response.ok) throw new Error(`Fundraising API returned ${response.status}`);
+  const fund=await response.json();
   if(!fund || (!fund.live && hasLiveFundraisingTotal)) return;
   document.getElementById('fund-goal').textContent=Number(fund.goal)===50000?'$50K':money(fund.goal);
   document.getElementById('fund-raised').textContent=`${money(fund.amount_raised)} raised`;
