@@ -3,32 +3,7 @@ const TRAINING_DOC_URL = "https://docs.google.com/document/d/1DhOgDF50lSf9apOvZD
 const FUNDRAISER_URL = "https://pages.lls.org/tnt/team/yourway27/JScott";
 const FUNDRAISING_GOAL = 50000;
 
-function dpMoneyNumber(v) {
-  const n = Number(String(v ?? "").replace(/[$,\s]/g,""));
-  return Number.isFinite(n) ? n : null;
-}
-
-function dpRaisedFromPage(source) {
-  const s = String(source || "")
-    .replace(/&quot;/g,'"').replace(/&#34;/g,'"')
-    .replace(/&amp;/g,'&').replace(/&nbsp;/g,' ');
-
-  // LLS/TNT pages have changed markup over time, so check several explicit
-  // "raised" representations instead of grabbing an arbitrary dollar amount.
-  const patterns = [
-    /["'](?:amountRaised|amount_raised|raisedAmount|raised_amount|totalRaised|total_raised)["']\s*[:=]\s*["']?\$?\s*([\d,]+(?:\.\d{1,2})?)/i,
-    /(?:amount\s+raised|total\s+raised|raised\s+so\s+far)[\s\S]{0,180}?\$\s*([\d,]+(?:\.\d{1,2})?)/i,
-    /\$\s*([\d,]+(?:\.\d{1,2})?)\s*(?:raised|of\s+\$?50,?000)/i,
-    /(?:raised|fundraising)[^0-9$]{0,80}\$\s*([\d,]+(?:\.\d{1,2})?)/i
-  ];
-  for (const p of patterns) {
-    const m = s.match(p);
-    if (!m) continue;
-    const n = dpMoneyNumber(m[1]);
-    if (n !== null && n >= 0 && n <= 10000000) return n;
-  }
-  return null;
-}
+const FUNDRAISER_API = new URL("/api/page/0/", FUNDRAISER_URL).href;
 
 async function dpFundraising(request, env) {
   let fallback = { goal:FUNDRAISING_GOAL, amount_raised:0, fundraiser_url:FUNDRAISER_URL, live:false };
@@ -50,16 +25,17 @@ async function dpFundraising(request, env) {
   } catch (_) {}
 
   try {
-    const r = await fetch(FUNDRAISER_URL, {
-      headers:{
-        "Accept":"text/html,application/xhtml+xml",
-        "User-Agent":"Mozilla/5.0 (compatible; DistancePending/1.0; +https://distancepending.com)"
-      },
-      cf:{cacheTtl:300,cacheEverything:true}
+    // Use the same public data endpoint as the donation page's progress widget.
+    const r = await fetch(FUNDRAISER_API, {
+      method:"POST",
+      headers:{"Accept":"application/json", "Content-Type":"application/json"},
+      body:JSON.stringify({pageUrl:encodeURIComponent(FUNDRAISER_URL), fetchPage:true}),
+      signal:AbortSignal.timeout(8000)
     });
     if (!r.ok) throw new Error("fundraiser HTTP "+r.status);
-    const raised = dpRaisedFromPage(await r.text());
-    if (raised === null) throw new Error("raised amount not found");
+    const {data} = await r.json();
+    const raised = data?.fundraiserTotalDonationAmount;
+    if (!Number.isFinite(raised) || raised < 0) throw new Error("invalid fundraiser amount");
     return {...fallback, amount_raised:raised, live:true};
   } catch (e) {
     return fallback;
@@ -115,7 +91,7 @@ export default {
     if (url.pathname === "/api/fundraising") {
       const data = await dpFundraising(request, env);
       return Response.json(data, { headers:{
-        "Cache-Control":"public, max-age=300",
+        "Cache-Control":data.live ? "public, max-age=60" : "no-store",
         "Access-Control-Allow-Origin":"*"
       }});
     }
