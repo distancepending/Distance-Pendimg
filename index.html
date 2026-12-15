@@ -1214,10 +1214,9 @@ async function syncTrainingMileageFromGoogleDoc(training,text=null){
 }
 async function loadCMS(){
  try{
-  const [legacyJournal,training,fund,trainingText]=await Promise.all([
+  const [legacyJournal,training,trainingText]=await Promise.all([
    getJSON('/api/journal').catch(()=>[]),
    getJSON('/content/training.json').catch(()=>({})),
-   getJSON('/api/fundraising').catch(()=>null),
    getTrainingPlanText().catch(err=>{console.warn('Training Doc unavailable',err);return null;})
   ]);
   const feed=document.getElementById('journal-feed');
@@ -1258,7 +1257,17 @@ async function loadCMS(){
   document.getElementById('next-step').textContent=`Next up: ${displayMiles} planned miles.`;
   document.getElementById('current-schedule').innerHTML=displaySchedule.map(x=>`<div class="schedule-row"><span>${esc(x.day)}</span><strong>${esc(x.run)}</strong><em>${esc(x.strength||'—')}</em><b>${esc(x.status||'Planned')}</b></div>`).join('');
   await syncTrainingMileageFromGoogleDoc({...training,week:displayWeek},trainingText);
-  if(fund){
+ }catch(err){
+  const feed=document.getElementById('journal-feed'); if(feed) feed.innerHTML='<p class="cms-loading">Journal is temporarily unavailable. The mission and site are still here.</p>';
+ }
+}
+let hasLiveFundraisingTotal=false;
+async function refreshFundraising() {
+ try {
+  const response=await fetch('/api/fundraising');
+  if(!response.ok) throw new Error(`Fundraising API returned ${response.status}`);
+  const fund=await response.json();
+  if(!fund || (!fund.live && hasLiveFundraisingTotal)) return;
   document.getElementById('fund-goal').textContent=Number(fund.goal)===50000?'$50K':money(fund.goal);
   document.getElementById('fund-raised').textContent=`${money(fund.amount_raised)} raised`;
   const raised=Number(fund.amount_raised||0),fundedMiles=Math.min(100,Math.floor(raised/500));
@@ -1272,14 +1281,15 @@ async function loadCMS(){
   if(topRaised) topRaised.textContent=money(raised);
   if(topGoal) topGoal.textContent=money(numericGoal);
   if(topFill && numericGoal>0) topFill.style.width=`${Math.min(100,raised/numericGoal*100)}%`;
-
-
   document.querySelectorAll('a[href*="pages.lls.org"]').forEach(a=>{if(fund.fundraiser_url)a.href=fund.fundraiser_url});
-  }
+  hasLiveFundraisingTotal=Boolean(fund.live);
  }catch(err){
-  const feed=document.getElementById('journal-feed'); if(feed) feed.innerHTML='<p class="cms-loading">Journal is temporarily unavailable. The mission and site are still here.</p>';
+  console.warn('Fundraising total unavailable.',err);
+ }finally{
+  setTimeout(refreshFundraising,60000);
  }
 }
+refreshFundraising();
 loadCMS();
 </script>
 
@@ -1358,8 +1368,6 @@ loadCMS();
   function syncTopCounters(){
     const roadActual=document.getElementById('road-actual-total');
     const roadPlanned=document.getElementById('road-planned-total');
-    const fundRaised=document.getElementById('fund-raised');
-    const fundGoal=document.getElementById('fund-goal');
 
     if(roadActual && roadActual.textContent.trim()){
       document.getElementById('top-miles-run').textContent=roadActual.textContent.trim();
@@ -1372,35 +1380,11 @@ loadCMS();
       if(p>0)document.getElementById('top-miles-fill').style.width=`${Math.min(100,a/p*100)}%`;
     }
 
-    if(fundRaised){
-      const txt=fundRaised.textContent.trim();
-      const amount=(txt.match(/\$[\d,.]+/)||[])[0];
-      if(amount)document.getElementById('top-money-raised').textContent=amount;
-    }
-    /* Goal is written directly from numeric fundraising data in loadCMS().
-       Do not parse the abbreviated "$50K" mission headline here. */
-    const raised=parseFloat(document.getElementById('top-money-raised').textContent.replace(/[$,]/g,''))||0;
-    const goal=parseFloat(document.getElementById('top-money-goal').textContent.replace(/[$,]/g,''))||50000;
-    document.getElementById('top-money-fill').style.width=`${Math.min(100,raised/goal*100)}%`;
   }
   syncTopCounters();
   setInterval(syncTopCounters,750);
 })();
 </script>
 
-
-<script>
-document.addEventListener('DOMContentLoaded',()=>{
-  const fixFundGoal=()=>{
-    const el=document.getElementById('top-money-goal');
-    if(el && (el.textContent.trim()==='$50' || el.textContent.trim()==='50')) {
-      el.textContent='$50,000';
-    }
-  };
-  fixFundGoal();
-  setTimeout(fixFundGoal,500);
-  setTimeout(fixFundGoal,1500);
-});
-</script>
 
 </body></html>
