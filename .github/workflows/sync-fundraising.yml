@@ -1,0 +1,66 @@
+name: Sync official fundraiser
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 * * * *'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fundraising-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: fundraising.json
+          sparse-checkout-cone-mode: false
+      - name: Install public-page reader
+        run: |
+          python -m pip install playwright==1.51.0
+          python -m playwright install --with-deps chromium
+      - name: Read the official progress widget
+        run: |
+          python - <<'PY'
+          import json, re
+          from pathlib import Path
+          from decimal import Decimal
+          from playwright.sync_api import sync_playwright, expect
+
+          path = Path('fundraising.json')
+          original = json.loads(path.read_text())
+          with sync_playwright() as p:
+              browser = p.chromium.launch()
+              page = browser.new_page()
+              response = page.goto('https://pages.lls.org/tnt/team/yourway27/JScott', wait_until='domcontentloaded', timeout=45000)
+              if not response or not response.ok:
+                  raise RuntimeError('Official fundraiser unavailable')
+              widget = page.locator('.raised-value')
+              expect(widget).to_have_text(re.compile(r'^\s*\$\s*\d[\d,]*\.\d{2}\s*$'), timeout=30000)
+              text = widget.inner_text().strip()
+              browser.close()
+
+          amount = Decimal(text.replace('$', '').replace(',', '').strip())
+          if amount < 0 or (amount == 0 and original['amount_raised'] > 0):
+              raise RuntimeError('Unexpected total; preserving verified snapshot')
+          print('Official amount raised:', amount)
+          if Decimal(str(original['amount_raised'])) != amount:
+              original['amount_raised'] = float(amount)
+              path.write_text(json.dumps(original, indent=2) + '\n')
+          PY
+      - name: Save only when total changes
+        run: |
+          if git diff --quiet -- fundraising.json; then
+            echo 'Already up to date.'
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add fundraising.json
+          git commit -m 'Sync official fundraising total'
+          git push
