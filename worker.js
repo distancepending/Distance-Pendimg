@@ -7,6 +7,15 @@ const FUNDRAISER_API = new URL("/api/page/0/", FUNDRAISER_URL).href;
 
 const FUNDRAISING_SNAPSHOT = "https://raw.githubusercontent.com/distancepending/Distance-Pendimg/main/fundraising.json";
 
+function parseDonationAmount(value) {
+  if (typeof value === "string") {
+    const normalized = value.trim().replace(/^\$\s*/, "").replace(/,/g, "");
+    if (!/^\d+(?:\.\d{1,2})?$/.test(normalized)) return NaN;
+    value = Number(normalized);
+  }
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : NaN;
+}
+
 async function dpFundraising(request, env) {
   let fallback = { goal:FUNDRAISING_GOAL, amount_raised:0, fundraiser_url:FUNDRAISER_URL, live:false };
 
@@ -36,12 +45,27 @@ async function dpFundraising(request, env) {
     });
     if (!r.ok) throw new Error("fundraiser HTTP "+r.status);
     const {data} = await r.json();
-    const raised = data?.fundraiserTotalDonationAmount;
+    const raised = parseDonationAmount(data?.fundraiserTotalDonationAmount);
     if (!Number.isFinite(raised) || raised < 0) throw new Error("invalid fundraiser amount");
     return {...fallback, amount_raised:raised, live:true};
-  } catch (_) {}
+  } catch (error) { console.warn("Fundraiser API unavailable", String(error)); }
 
-  // A scheduled repository job updates the last verified total independently.
+  // If the data endpoint is unavailable, read the official progress widget.
+  try {
+    const page = await fetch(FUNDRAISER_URL, {
+      headers: { "Accept": "text/html" },
+      signal: AbortSignal.timeout(8000)
+    });
+    if (!page.ok) throw new Error("fundraiser page HTTP " + page.status);
+    let text = "";
+    await new HTMLRewriter().on(".raised-value", {
+      text(chunk) { text += chunk.text; }
+    }).transform(page).text();
+    const raised = parseDonationAmount(text);
+    if (Number.isFinite(raised)) return {...fallback, amount_raised:raised, live:true};
+  } catch (error) { console.warn("Fundraiser page unavailable", String(error)); }
+
+  // Use the latest verified snapshot when the live source is unavailable.
   try {
     const r = await fetch(FUNDRAISING_SNAPSHOT, {signal:AbortSignal.timeout(3000)});
     if (r.ok) {
